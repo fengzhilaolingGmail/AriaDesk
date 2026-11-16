@@ -256,12 +256,29 @@ function hostInBlacklist(url, blacklist) {
     .some((d) => host === d || host.endsWith('.' + d))
 }
 
+const handledIds = new Set()    // 已处理的下载 id，防止同一项重复触发
+const pushingUrls = new Set()   // 正在推送的 URL，防止并发重复推送
+
 chrome.downloads.onCreated.addListener(async (item) => {
-  // 自己回退触发的下载不再拦截，避免死循环
-  if (item.byExtensionId === chrome.runtime.id) return
+  // 任何扩展发起的下载都不接管（含本插件的回退下载、其它插件程序化触发的下载），
+  // 只拦截用户在页面上主动点击/触发的下载
+  if (item.byExtensionId) return
+  if (handledIds.has(item.id)) return
 
   const url = item.finalUrl || item.url || ''
   if (!/^https?:/i.test(url)) return
+
+  // 浏览器启动时自动恢复的历史下载：startTime 明显早于当前时间。
+  // 这类任务不接管——接管会取消它，Chrome 下次启动又会恢复并再次触发拦截，
+  // 造成每次开机/打开浏览器都重复下载同一链接
+  const started = new Date(item.startTime).getTime()
+  if (started && Date.now() - started > 60_000) {
+    console.info('[AriaDesk] 跳过浏览器恢复的历史下载:', url)
+    return
+  }
+
+  handledIds.add(item.id)
+  if (pushingUrls.has(url)) return
 
   const opts = await getOpts()
   if (!opts.enabled) return
@@ -277,6 +294,7 @@ chrome.downloads.onCreated.addListener(async (item) => {
   }
   console.info('[AriaDesk] 已拦截浏览器下载:', url)
 
+  pushingUrls.add(url)
   try {
     if (torrent) {
       await pushTorrent(url, item.referrer || '')
@@ -288,6 +306,8 @@ chrome.downloads.onCreated.addListener(async (item) => {
     if (opts.fallback && !torrent) {
       chrome.downloads.download({ url })
     }
+  } finally {
+    pushingUrls.delete(url)
   }
 })
 
