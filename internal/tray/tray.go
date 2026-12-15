@@ -2,6 +2,7 @@ package tray
 
 import (
 	"encoding/binary"
+	"runtime"
 
 	"github.com/energye/systray"
 )
@@ -21,47 +22,60 @@ var (
 
 // Start 在独立 goroutine 中启动托盘消息循环。
 func Start(pngIcon []byte, h Handlers) {
-	go systray.Run(func() {
-		if len(pngIcon) > 0 {
-			systray.SetIcon(pngToICO(pngIcon))
-		}
-		systray.SetTitle("AriaDesk")
-		systray.SetTooltip("AriaDesk")
-		mShow := systray.AddMenuItem("显示主窗口", "显示 AriaDesk 主窗口")
-		systray.AddSeparator()
-		mStart = systray.AddMenuItem("启动 aria2", "启动 aria2 下载服务")
-		mStop = systray.AddMenuItem("停止 aria2", "停止 aria2 下载服务")
-		systray.AddSeparator()
-		mOpenDir := systray.AddMenuItem("打开下载目录", "在资源管理器中打开下载目录")
-		systray.AddSeparator()
-		mQuit := systray.AddMenuItem("退出", "退出 AriaDesk")
+	go func() {
+		// systray 的窗口创建与 GetMessage 消息循环必须运行在同一个 OS 线程上；
+		// 不锁定线程时 goroutine 可能在线程间迁移，消息循环将等不到窗口消息，
+		// 托盘图标表现为右键不弹菜单、点击无响应
+		runtime.LockOSThread()
+		systray.Run(func() {
+			if len(pngIcon) > 0 {
+				systray.SetIcon(pngToICO(pngIcon))
+			}
+			systray.SetTitle("AriaDesk")
+			systray.SetTooltip("AriaDesk")
+			mShow := systray.AddMenuItem("显示主窗口", "显示 AriaDesk 主窗口")
+			systray.AddSeparator()
+			mStart = systray.AddMenuItem("启动 aria2", "启动 aria2 下载服务")
+			mStop = systray.AddMenuItem("停止 aria2", "停止 aria2 下载服务")
+			systray.AddSeparator()
+			mOpenDir := systray.AddMenuItem("打开下载目录", "在资源管理器中打开下载目录")
+			systray.AddSeparator()
+			mQuit := systray.AddMenuItem("退出", "退出 AriaDesk")
 
-		mShow.Click(func() {
-			if h.OnShow != nil {
-				h.OnShow()
-			}
-		})
-		mStart.Click(func() {
-			if h.OnStartAria2 != nil {
-				h.OnStartAria2()
-			}
-		})
-		mStop.Click(func() {
-			if h.OnStopAria2 != nil {
-				h.OnStopAria2()
-			}
-		})
-		mOpenDir.Click(func() {
-			if h.OnOpenDownloadDir != nil {
-				h.OnOpenDownloadDir()
-			}
-		})
-		mQuit.Click(func() {
-			if h.OnQuit != nil {
-				h.OnQuit()
-			}
-		})
-	}, func() {})
+			mShow.Click(func() {
+				if h.OnShow != nil {
+					h.OnShow()
+				}
+			})
+			// 左键双击托盘图标打开主窗口（库内部处理 WM_LBUTTONDBLCLK，
+			// 未注册该回调时双击没有任何反应）
+			systray.SetOnDClick(func(_ systray.IMenu) {
+				if h.OnShow != nil {
+					h.OnShow()
+				}
+			})
+			mStart.Click(func() {
+				if h.OnStartAria2 != nil {
+					h.OnStartAria2()
+				}
+			})
+			mStop.Click(func() {
+				if h.OnStopAria2 != nil {
+					h.OnStopAria2()
+				}
+			})
+			mOpenDir.Click(func() {
+				if h.OnOpenDownloadDir != nil {
+					h.OnOpenDownloadDir()
+				}
+			})
+			mQuit.Click(func() {
+				if h.OnQuit != nil {
+					h.OnQuit()
+				}
+			})
+		}, func() {})
+	}()
 }
 
 // SetRunning 根据 aria2 运行状态切换启动/停止菜单可用性。
